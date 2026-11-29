@@ -1,3 +1,8 @@
+## 1.14.14 — 2026-11-28
+
+### Fixed
+- **A solved captcha no longer counts as an active Cloudflare challenge.** The widget markup and response input stay in the DOM after solving, so `main()` kept entering stand-by and never reached the `srnky` rule. The chain now runs to the final destination by itself.
+
 ## 1.14.13 — 2026-11-28
 
 ### Fixed

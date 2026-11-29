@@ -174,6 +174,13 @@ test('turnstile moderno: iframe challenge-platform silencia os hooks', () => {
   assert.strictEqual(h.sandbox.fetch, orig.fetch, 'net capture deve ser removido sob o widget');
 });
 
+test('solved captcha is not treated as an active challenge', () => {
+  const h = load({ href: 'https://example.com/' });
+  h.sandbox.grecaptcha = { getResponse: () => 'token' };
+  h.doc.querySelector = () => ({});
+  assert.strictEqual(h.api.cloudflareChallenging(), false);
+});
+
 test('turnstile widget API script alone must not stop the rules', () => {
   const h = load({ href: 'https://example.com/' });
   armHooks(h);
