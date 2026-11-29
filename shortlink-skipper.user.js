@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Shortlink Skipper
 // @namespace    https://github.com/LucianoSkx
-// @version      1.14.14
+// @version      1.14.15
 // @description  Automatically skips link shorteners: speeds up countdowns, clicks final buttons, extracts the destination from the URL, blocks popups and anti-adblock warnings.
 // @author       Luciano
 // @license      MIT
@@ -926,7 +926,7 @@
     let mo = null;
     const check = () => {
       if (syncChallengeState()) {
-        if (!interstitialChallenging() && !turnstilePresent()) {
+        if (!interstitialChallenging() && (!turnstilePresent() || captchaSolved())) {
           try {
             if (!sessionStorage.getItem('sl_cf_reloaded')) {
               sessionStorage.setItem('sl_cf_reloaded', '1');

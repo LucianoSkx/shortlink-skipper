@@ -1,3 +1,8 @@
+## 1.14.15 — 2026-11-28
+
+### Fixed
+- **Stand-by recovery when the widget stays in the DOM.** The watchdog now reloads once as soon as `captchaSolved()` is true, even if the Turnstile response input is still present, so the rule loop resumes after an auto-solved captcha.
+
 ## 1.14.14 — 2026-11-28
 
 ### Fixed

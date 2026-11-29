@@ -278,6 +278,26 @@ test('desafio que some sem navegar recarrega uma vez para retomar', async () => 
   assert.strictEqual(reloaded, 1, 'guard impede segundo reload');
 });
 
+test('solved captcha with widget markup retained reloads to resume', async () => {
+  let cb = null;
+  const h = load({ href: 'https://example.com/', cf: true });
+  h.sandbox.MutationObserver = function (fn) {
+    cb = fn;
+    this.observe = () => {};
+    this.disconnect = () => {};
+  };
+  await h.api.main();
+  let reloaded = 0;
+  h.loc.reload = () => { reloaded += 1; };
+  h.doc.getElementById = () => null;
+  h.doc.documentElement.className = '';
+  h.doc.title = 'Real page';
+  h.sandbox.grecaptcha = { getResponse: () => 'token' };
+  h.doc.querySelector = (sel) => (sel.includes('cf-turnstile-response') ? { value: 'token' } : null);
+  cb();
+  assert.strictEqual(reloaded, 1, 'solved widget must resume the rule loop');
+});
+
 test('widget no load em shortener: stand-by total com watchdog', async () => {
   const h = load({
     href: 'https://ouo.io/abc',
