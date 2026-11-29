@@ -700,6 +700,52 @@ test('srnky/clksz click a primary/secondary button on /r/ only', async () => {
   }
 });
 
+test('srnky landing submits the captcha form once Turnstile is solved', async () => {
+  for (const host of ['srnky.com', 'clksz.com']) {
+    let submits = 0;
+    const form = {
+      querySelector: () => ({ value: 'token' }),
+      requestSubmit: () => { submits += 1; },
+    };
+    const h = load({
+      href: `https://${host}/abc`,
+      querySelector: qsMap({ '#link-view form': form }),
+    });
+    assert.strictEqual(await h.api.handleSrnky(), true);
+    assert.strictEqual(submits, 1, host + ' must submit once');
+  }
+});
+
+test('srnky landing leaves an unsolved captcha to the user', async () => {
+  for (const host of ['srnky.com', 'clksz.com']) {
+    const h = load({
+      href: `https://${host}/abc`,
+      querySelector: qsMap({
+        '#link-view form': {
+          querySelector: () => ({ value: '' }),
+          requestSubmit: () => { throw new Error('must not submit'); },
+        },
+      }),
+    });
+    assert.strictEqual(await h.api.handleSrnky(), false, host + ' must not act before the captcha');
+  }
+});
+
+test('srnky post-captcha stage resolves the destination via /links/go', async () => {
+  const h = load({ href: 'https://srnky.com/b/abc' });
+  const form = { querySelectorAll: () => [] };
+  const field = { value: 'x', closest: () => form, parentElement: form };
+  h.doc.querySelector = (sel) => (sel.includes('ad_form_data') ? field : null);
+  h.setFetch(() =>
+    Promise.resolve({
+      json: () => Promise.resolve({ url: 'https://dest.example/final' }),
+      clone: () => ({ text: () => Promise.resolve('') }),
+    }),
+  );
+  assert.strictEqual(await h.api.handleSrnky(), true);
+  assert.ok(h.navs.includes('https://dest.example/final'));
+});
+
 test('exe-urls family clicks #submit-button in stages', async () => {
   const sel = '#submit-button:not([disabled])';
   for (const host of ['exe.io', 'exe-urls.com', 'exnion.com']) {

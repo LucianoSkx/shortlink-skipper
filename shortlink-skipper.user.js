@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Shortlink Skipper
 // @namespace    https://github.com/LucianoSkx
-// @version      1.14.9
+// @version      1.14.10
 // @description  Automatically skips link shorteners: speeds up countdowns, clicks final buttons, extracts the destination from the URL, blocks popups and anti-adblock warnings.
 // @author       Luciano
 // @license      MIT
@@ -1440,12 +1440,27 @@
 
   async function handleSrnky() {
     if (!SRNKY_HOST.test(location.host)) return false;
-    // Root is a general content site; only the /r/<slug>/... path is a shortlink.
-    if (!/^\/r\/[^/]+\/.+$/.test(location.pathname)) return false;
-    return clickWhen(
-      'button.btn-primary:not([disabled]):not(.disabled), button.btn-success:not([disabled]):not(.disabled), a.btn-primary[href]:not(.disabled), a.btn-success[href]:not(.disabled)',
-      15000,
-    );
+    if (/^\/r\/[^/]+\/.+$/.test(location.pathname)) {
+      return clickWhen(
+        'button.btn-primary:not([disabled]):not(.disabled), button.btn-success:not([disabled]):not(.disabled), a.btn-primary[href]:not(.disabled), a.btn-success[href]:not(.disabled)',
+        15000,
+      );
+    }
+    // Post-captcha stage: the /links/go payload yields the real destination.
+    if (document.querySelector('input[name="ad_form_data"]')) return handleAdLinkFly();
+    // Landing page: the Continue button rejects synthetic clicks, so submit
+    // the form directly once the user has solved Turnstile.
+    const form = document.querySelector('#link-view form');
+    const response = form?.querySelector?.('input[name="cf-turnstile-response"]');
+    if (!form || !response?.value) return false;
+    log('srnky: captcha solved, submitting landing form');
+    try {
+      if (typeof form.requestSubmit === 'function') form.requestSubmit();
+      else form.submit();
+    } catch {
+      form.submit();
+    }
+    return true;
   }
 
   async function handleExeUrls() {

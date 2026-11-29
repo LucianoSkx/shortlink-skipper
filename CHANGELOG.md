@@ -1,3 +1,12 @@
+## 1.14.10 — 2026-11-28
+
+### Fixed
+- **Corrected `@namespace`** to `https://github.com/LucianoSkx` (the old value pointed at `github.com/luciano`).
+- **`srnky.com` / `clksz.com`:** the rule ignored the shortlink landing page and only acted on `/r/<slug>/...`. Once the user solves Turnstile, the landing form is submitted directly (the Continue button rejects synthetic clicks), and the following stage uses the `ad_form_data` payload on `/links/go` to reach the destination without opening the ad.
+
+### Tests
+- Unit cases for the direct form submit, the unsolved-captcha stage, and the `/links/go` stage.
+
 ## 1.14.9 — 2026-11-27
 
 ### Fixed
