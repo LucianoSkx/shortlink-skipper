@@ -1,3 +1,8 @@
+## 1.14.16 — 2026-11-28
+
+### Fixed
+- **Watchdog now notices auto-solved captchas:** observes `value` changes on the Turnstile input and keeps a 60 s check, so the rule loop resumes and submits the landing form without waiting for the user to click Continue.
+
 ## 1.14.15 — 2026-11-28
 
 ### Fixed
