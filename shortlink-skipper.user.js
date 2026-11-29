@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Shortlink Skipper
 // @namespace    https://github.com/LucianoSkx
-// @version      1.14.18
+// @version      1.14.19
 // @description  Automatically skips link shorteners: speeds up countdowns, clicks final buttons, extracts the destination from the URL, blocks popups and anti-adblock warnings.
 // @author       Luciano
 // @license      MIT
@@ -2630,10 +2630,9 @@
       state.timer = null;
     };
     const sweep = () => {
-      if (state.timer || cfStandby) return;
+      if (state.timer) return;
       state.timer = setTimeout(() => {
         state.timer = null;
-        if (cfStandby) return;
         state.sweeps += 1;
         const banners = [];
         for (const el of document.querySelectorAll('div, section, aside, dialog')) {
@@ -3182,6 +3181,9 @@
       TRACE.host = location.host;
       if (excluded() || disabled()) return;
       installEarlyHooks();
+      // This overlay sits above the captcha and blocks Continue; DOM removal
+      // is safe even while the Turnstile widget has the hooks in quiet mode.
+      if (SRNKY_HOST.test(location.host)) removeAdblockBanners();
       // Early generic capture for known shortener hosts: many pages fire their
       // resolving request before DOMContentLoaded, which the late rule-loop
       // install would miss entirely. The hook is idempotent and only stores
@@ -3267,10 +3269,6 @@
         removeAdblockBanners();
         enableInteractions();
       }
-      // The srnky anti-adblock modal is plain DOM: safe to sweep even while
-      // Turnstile has the environment hooks in quiet mode.
-      if (SRNKY_HOST.test(location.host)) removeAdblockBanners();
-
       // Rules run in declaration order; the first rule whose run() returns truthy
       // wins and stops the loop (see GENERIC_RULES). A rule with a long timeout
       // (e.g. captcha-manual waits up to 60s) blocks every later rule until it

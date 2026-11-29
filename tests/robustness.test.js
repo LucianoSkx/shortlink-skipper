@@ -108,6 +108,26 @@ test('anti-adblock modal is swept even in Cloudflare quiet mode', async () => {
   assert.strictEqual(removed, 1, 'quiet mode must not block the DOM-only sweep');
 });
 
+test('srnky adblock modal is swept even when main() stops for a challenge', async () => {
+  let removed = 0;
+  const text = 'Adblocker detected — please disable your adblocker for this domain';
+  const modal = {
+    textContent: text,
+    innerText: text,
+    offsetParent: {},
+    remove() { removed += 1; },
+  };
+  const h = load({
+    href: 'https://srnky.com/nLSUKw',
+    cf: true,
+    querySelector: () => null,
+    querySelectorAllOverride: [modal],
+  });
+  await h.api.main();
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  assert.strictEqual(removed, 1, 'modal must be removed before the CF early return');
+});
+
 test('removeAdblockBanners installs one observer and skips oversized wrappers', async () => {
   let removed = 0;
   const banner = {

@@ -1,3 +1,8 @@
+## 1.14.19 — 2026-11-28
+
+### Fixed
+- **Sweep the `srnky.com` adblock modal before Cloudflare standby.** `main()` returned early on the challenge widget before the sweeper was installed, so the overlay stayed on top of Continue. The sweeper is now installed right after the early hooks and no longer pauses on `cfStandby`.
+
 ## 1.14.18 — 2026-11-28
 
 ### Fixed
