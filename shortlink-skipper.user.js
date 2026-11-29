@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Shortlink Skipper
 // @namespace    https://github.com/LucianoSkx
-// @version      1.14.16
+// @version      1.14.17
 // @description  Automatically skips link shorteners: speeds up countdowns, clicks final buttons, extracts the destination from the URL, blocks popups and anti-adblock warnings.
 // @author       Luciano
 // @license      MIT
@@ -2630,10 +2630,10 @@
       state.timer = null;
     };
     const sweep = () => {
-      if (state.timer || cfQuiet || cfStandby) return;
+      if (state.timer || cfStandby) return;
       state.timer = setTimeout(() => {
         state.timer = null;
-        if (cfQuiet || cfStandby) return;
+        if (cfStandby) return;
         state.sweeps += 1;
         const banners = [];
         for (const el of document.querySelectorAll('div, section, aside, dialog')) {
@@ -3267,6 +3267,9 @@
         removeAdblockBanners();
         enableInteractions();
       }
+      // The srnky anti-adblock modal is plain DOM: safe to sweep even while
+      // Turnstile has the environment hooks in quiet mode.
+      if (SRNKY_HOST.test(location.host)) removeAdblockBanners();
 
       // Rules run in declaration order; the first rule whose run() returns truthy
       // wins and stops the loop (see GENERIC_RULES). A rule with a long timeout

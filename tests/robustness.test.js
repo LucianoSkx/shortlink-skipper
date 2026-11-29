@@ -88,6 +88,26 @@ test('readGlobal removes the data attribute after reading', async () => {
   assert.deepStrictEqual(attrs, {}, 'no data-rg attribute left on <html>');
 });
 
+test('anti-adblock modal is swept even in Cloudflare quiet mode', async () => {
+  let removed = 0;
+  const text = 'Adblocker detected — please disable your adblocker for this domain';
+  const modal = {
+    textContent: text,
+    innerText: text,
+    offsetParent: {},
+    remove() { removed += 1; },
+  };
+  const h = load({
+    querySelector: (sel) => (sel.includes('cf-turnstile-response') ? { value: '' } : null),
+    querySelectorAllOverride: [modal],
+  });
+  h.api.syncChallengeState();
+  assert.strictEqual(h.api.standbyState().quiet, true);
+  h.api.removeAdblockBanners();
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  assert.strictEqual(removed, 1, 'quiet mode must not block the DOM-only sweep');
+});
+
 test('removeAdblockBanners installs one observer and skips oversized wrappers', async () => {
   let removed = 0;
   const banner = {

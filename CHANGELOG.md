@@ -1,3 +1,8 @@
+## 1.14.17 — 2026-11-28
+
+### Fixed
+- **Anti-adblock modal on `srnky.com` is now swept even in Cloudflare quiet mode.** The generic banner sweeper was skipped whenever the Turnstile widget was present, leaving the "Adblocker detected" overlay over the Continue button.
+
 ## 1.14.16 — 2026-11-28
 
 ### Fixed
