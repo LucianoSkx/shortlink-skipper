@@ -162,7 +162,10 @@ test('turnstile moderno: iframe challenge-platform silencia os hooks', () => {
   const h = load({ href: 'https://example.com/' });
   const orig = armHooks(h);
 
-  h.doc.querySelector = (sel) => (sel.includes('challenge-platform') ? { src: 'https://challenges.cloudflare.com/challenge-platform/h/b/123' } : null);
+  h.doc.querySelector = (sel) =>
+    sel.includes('iframe[src*="challenge-platform"]')
+      ? { src: 'https://challenges.cloudflare.com/challenge-platform/h/b/123' }
+      : null;
   const stop = h.api.syncChallengeState();
 
   assert.strictEqual(stop, false, 'widget não deve parar as regras');
