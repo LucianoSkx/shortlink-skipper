@@ -90,7 +90,7 @@ test('readGlobal removes the data attribute after reading', async () => {
 
 test('anti-adblock modal is swept even in Cloudflare quiet mode', async () => {
   let removed = 0;
-  const text = 'Adblocker detected — please disable your adblocker for this domain';
+  const text = 'Adblocker detected — please disable your adblocker for this domain. ' + 'x'.repeat(700);
   const modal = {
     textContent: text,
     innerText: text,

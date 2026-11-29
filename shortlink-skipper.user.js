@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Shortlink Skipper
 // @namespace    https://github.com/LucianoSkx
-// @version      1.14.17
+// @version      1.14.18
 // @description  Automatically skips link shorteners: speeds up countdowns, clicks final buttons, extracts the destination from the URL, blocks popups and anti-adblock warnings.
 // @author       Luciano
 // @license      MIT
@@ -96,7 +96,7 @@
   ];
 
   const ADBLOCK_BANNER =
-    /(disable|turn off|deactivate).{0,24}ad.?block|ad.?block(er)? (is |was )?(detect|enabled|activ)|we.{0,10}ve detected.{0,20}ad.?block|whitelist (us|this site)/i;
+    /(disable|turn off|deactivate).{0,24}ad.?block|ad.?block(er)? (is |was )?(detect|enabled|activ)|ad.?blocker detected|we.{0,10}ve detected.{0,20}ad.?block|whitelist (us|this site)/i;
 
   const TASK_WALL_HINTS =
     /spend\s+\d+\s*(minutes?|seconds?)\s+on\s+(the\s+)?(website|site)|visit\s+(multiple|several)\s+pages|come\s+back\s+to\s+this\s+page|complete\s+the\s+verification\s+process\s+in\s+the\s+other\s+tab|complete\s+the\s+actions\s+and\s+unlock\s+the\s+link|steps?\s+completed\s+\d+\s*\/\s*\d+|please\s+like\s+and\s+subscri/i;
@@ -2641,7 +2641,7 @@
           const raw = el.textContent || '';
           if (raw.length === 0 || raw.length > 2000) continue;
           const text = (el.innerText || '').trim();
-          if (text.length === 0 || text.length >= 600 || !ADBLOCK_BANNER.test(text)) continue;
+          if (text.length === 0 || text.length >= 2000 || !ADBLOCK_BANNER.test(text)) continue;
           if (!el.offsetParent && getComputedStyle(el).position !== 'fixed') continue;
           banners.push(el);
         }

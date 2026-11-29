@@ -1,3 +1,8 @@
+## 1.14.18 — 2026-11-28
+
+### Fixed
+- **The full `srnky.com` anti-adblock modal is swept.** Its instructions push the element past the old 600-character banner limit and the heading "Adblocker detected" was not in the match pattern.
+
 ## 1.14.17 — 2026-11-28
 
 ### Fixed
