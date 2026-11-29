@@ -1,3 +1,8 @@
+## 1.14.12 — 2026-11-28
+
+### Fixed
+- **Live test with an auto-solved captcha:** the landing page can use reCAPTCHA (`g-recaptcha-response`) instead of Turnstile, and the Continue button is the reliable "solved" signal. `srnky` now submits when either token is present or the submit button is enabled, so the flow reaches the final destination on its own.
+
 ## 1.14.11 — 2026-11-28
 
 ### Fixed

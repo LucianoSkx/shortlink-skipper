@@ -706,7 +706,8 @@ test('srnky landing submits the captcha form once Turnstile is solved', async ()
   for (const host of ['srnky.com', 'clksz.com']) {
     let submits = 0;
     const form = {
-      querySelector: () => ({ value: 'token' }),
+      querySelector: (sel) =>
+        sel.includes('g-recaptcha-response') ? { value: 'token' } : null,
       requestSubmit: () => { submits += 1; },
     };
     const h = load({
@@ -718,13 +719,29 @@ test('srnky landing submits the captcha form once Turnstile is solved', async ()
   }
 });
 
+test('srnky landing also submits when only the Continue button is unlocked', async () => {
+  let submits = 0;
+  const h = load({
+    href: 'https://srnky.com/abc',
+    querySelector: qsMap({
+      '#link-view form': {
+        querySelector: (sel) => (sel.includes('button[type="submit"]') ? {} : null),
+        requestSubmit: () => { submits += 1; },
+      },
+    }),
+  });
+  assert.strictEqual(await h.api.handleSrnky(), true);
+  assert.strictEqual(submits, 1);
+});
+
 test('srnky landing leaves an unsolved captcha to the user', async () => {
   for (const host of ['srnky.com', 'clksz.com']) {
     const h = load({
       href: `https://${host}/abc`,
       querySelector: qsMap({
         '#link-view form': {
-          querySelector: () => ({ value: '' }),
+          querySelector: (sel) =>
+            sel.includes('g-recaptcha-response') ? { value: '' } : null,
           requestSubmit: () => { throw new Error('must not submit'); },
         },
       }),

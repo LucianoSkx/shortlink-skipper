@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Shortlink Skipper
 // @namespace    https://github.com/LucianoSkx
-// @version      1.14.11
+// @version      1.14.12
 // @description  Automatically skips link shorteners: speeds up countdowns, clicks final buttons, extracts the destination from the URL, blocks popups and anti-adblock warnings.
 // @author       Luciano
 // @license      MIT
@@ -1452,8 +1452,10 @@
     // Landing page: the Continue button rejects synthetic clicks, so submit
     // the form directly once the user has solved Turnstile.
     const form = document.querySelector('#link-view form');
-    const response = form?.querySelector?.('input[name="cf-turnstile-response"]');
-    if (!form || !response?.value) return false;
+    if (!form) return false;
+    const token = form.querySelector?.('input[name="cf-turnstile-response"], input[name="g-recaptcha-response"]')?.value;
+    const unlocked = form.querySelector?.('button[type="submit"]:not([disabled]), input[type="submit"]:not([disabled])');
+    if (!token && !unlocked) return false;
     log('srnky: captcha solved, submitting landing form');
     try {
       if (typeof form.requestSubmit === 'function') form.requestSubmit();
