@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Shortlink Skipper
 // @namespace    https://github.com/LucianoSkx
-// @version      1.14.10
+// @version      1.14.11
 // @description  Automatically skips link shorteners: speeds up countdowns, clicks final buttons, extracts the destination from the URL, blocks popups and anti-adblock warnings.
 // @author       Luciano
 // @license      MIT
@@ -452,6 +452,7 @@
       TOKEN_HOST.test(location.host) ||
       ZAFREE_HOST.test(location.host) ||
       ADLINKFLY_HOSTS.test(location.host) ||
+      SRNKY_HOST.test(location.host) ||
       EXTRA_SHORTENER_HOSTS.test(location.host) ||
       WP_CONTENT_LOCK_HOST.test(location.host) ||
       BYPASS_SERVICE_URL.test(location.href)

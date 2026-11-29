@@ -47,6 +47,8 @@ for (const href of [
   'https://f95zone.to/masked/abc',
   'https://nmac.to/ads/aHR0cHM6Ly9kZXN0LmV4YW1wbGUveA==',
   'https://exeo.app/abc',
+  'https://srnky.com/nLSUKw',
+  'https://clksz.com/abc',
 ]) {
   test(`knownShortener accepts ${href}`, () => {
     assert.strictEqual(load({ href }).api.knownShortener(), true);

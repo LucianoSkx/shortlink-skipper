@@ -1,3 +1,8 @@
+## 1.14.11 — 2026-11-28
+
+### Fixed
+- **Live test caught a gate miss:** the `srnky` rule never ran because `srnky.com` / `clksz.com` were absent from `knownShortener()`, so `main()` exited with "not a shortlink page" before the rule loop. Both hosts now open the shortener gate.
+
 ## 1.14.10 — 2026-11-28
 
 ### Fixed
