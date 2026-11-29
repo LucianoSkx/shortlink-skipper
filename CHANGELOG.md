@@ -1,3 +1,8 @@
+## 1.14.13 — 2026-11-28
+
+### Fixed
+- **Full stand-by no longer triggers on the Turnstile widget API script.** The live `srnky.com` page keeps `challenges.cloudflare.com/turnstile/v0/api.js` after the captcha is solved, so the rule loop stayed blocked forever. Only `challenge-platform` / `cf-assets` scripts mark an interstitial now; the widget alone keeps quiet mode, letting `srnky` submit and finish the chain.
+
 ## 1.14.12 — 2026-11-28
 
 ### Fixed

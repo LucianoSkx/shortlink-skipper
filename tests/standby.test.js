@@ -171,6 +171,16 @@ test('turnstile moderno: iframe challenge-platform silencia os hooks', () => {
   assert.strictEqual(h.sandbox.fetch, orig.fetch, 'net capture deve ser removido sob o widget');
 });
 
+test('turnstile widget API script alone must not stop the rules', () => {
+  const h = load({ href: 'https://example.com/' });
+  armHooks(h);
+  h.doc.querySelector = (sel) =>
+    sel.includes('turnstile/v0/api.js')
+      ? { src: 'https://challenges.cloudflare.com/turnstile/v0/api.js' }
+      : null;
+  assert.strictEqual(h.api.syncChallengeState(), false, 'widget API is not an interstitial');
+});
+
 test('turnstile via global: PAGE.turnstile silencia os hooks', () => {
   const h = load({ href: 'https://example.com/', querySelector: () => null });
   const orig = armHooks(h);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Shortlink Skipper
 // @namespace    https://github.com/LucianoSkx
-// @version      1.14.12
+// @version      1.14.13
 // @description  Automatically skips link shorteners: speeds up countdowns, clicks final buttons, extracts the destination from the URL, blocks popups and anti-adblock warnings.
 // @author       Luciano
 // @license      MIT
@@ -851,7 +851,7 @@
     if (/(^| )(cf-challenge-running|challenge-running|cf-challenge)( |$)/.test(cls)) return true;
     if (/just a moment|verifying you are human|verify you are human|attention required|checking your browser/i.test(document.title)) return true;
     if (document.querySelector('iframe[src*="challenges.cloudflare.com"]')) return true;
-    if (document.querySelector('script[src*="challenges.cloudflare.com"], script[src*="cf-assets"]')) return true;
+    if (document.querySelector('script[src*="challenge-platform"], script[src*="cf-assets"]')) return true;
     return false;
   }
 
