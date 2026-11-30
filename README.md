@@ -214,7 +214,7 @@ The unit tests load the userscript in a `vm` sandbox with mocked
 - `tests/shortlink-skipper.test.js` — boot, menu registration, Cloudflare pass-through
 - `tests/handlers.test.js` — rule handlers and destination validation
 - `tests/lean.test.js` — ordinary pages stay untouched (no heavy hooks)
-- `tests/robustness.test.js` — cache signature, interaction listeners, adblock sweeper, stats buffer, `readGlobal` cleanup
+- `tests/robustness.test.js` — cache signature, interaction listeners, adblock sweeper, stats buffer, `readGlobal` cleanup; `findByText` pre-filter, `solveMathCaptcha` scope/date guard, `queryShadowDeep` element cap, disabled-control checks, `handleAdLinkFly` `#` guard, `handleImageHost` overlay safety, `handlePasteExtract` + network-capture destination guard, `disableNetCapture` XHR reset, `captchaSolved` widget-less detection (387 tests total)
 
 CI runs `node --check`, the metadata check, `npm test` and a syntax check of
 the live harness on every push and pull request.
