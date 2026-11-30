@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Shortlink Skipper
 // @namespace    https://github.com/LucianoSkx
-// @version      1.14.19
+// @version      1.14.20
 // @description  Automatically skips link shorteners: speeds up countdowns, clicks final buttons, extracts the destination from the URL, blocks popups and anti-adblock warnings.
 // @author       Luciano
 // @license      MIT
@@ -140,8 +140,10 @@
   function isInfraHost(value) {
     let host = String(value || '');
     try {
-      host = new URL(host).host;
-    } catch {}
+      host = new URL(host).hostname;
+    } catch {
+      host = host.replace(/:\d+$/, '');
+    }
     return INFRA_HOST.test(host.toLowerCase());
   }
 
@@ -211,8 +213,15 @@
     return null;
   }
 
+  function isDisabledControl(el) {
+    if (!el || el.disabled || el.hidden) return true;
+    if (el.getAttribute?.('aria-disabled') === 'true') return true;
+    if (el.classList?.contains('disabled')) return true;
+    return typeof el.className === 'string' && /(^|\s)disabled(\s|$)/.test(el.className);
+  }
+
   function visible(el) {
-    if (!el || el.disabled || el.hidden) return false;
+    if (isDisabledControl(el)) return false;
     const style = getComputedStyle(el);
     if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) return false;
     const rect = el.getBoundingClientRect();
@@ -254,6 +263,10 @@
   function findByText(pattern) {
     const candidates = [...document.querySelectorAll('button, a, input[type="submit"], input[type="button"], [role="button"], div[onclick], span[onclick]')];
     return candidates.find((el) => {
+      // Pre-filter by text before visible() so normal pages do not pay
+      // getComputedStyle/layout cost on hundreds of unrelated anchors.
+      const raw = (el.textContent || el.innerText || el.value || '').trim();
+      if (!raw || !pattern.test(raw)) return false;
       if (!visible(el)) return false;
       const label = (el.innerText || el.value || '').trim();
       return label && pattern.test(label);
@@ -316,6 +329,17 @@
     if (isInfraHost(host)) return { valid: false, confidence: 0, reason: 'infrastructure/tracking domain' };
     if (SOCIAL_HOST.test(host)) return { valid: false, confidence: 0, reason: 'social/review domain' };
     return { valid: true, confidence: 0.9, reason: 'plausible external destination' };
+  }
+
+  function isExternalDestination(raw, extraReject) {
+    if (!validateDestination(raw).valid) return false;
+    try {
+      const host = new URL(raw).host.toLowerCase();
+      if (host === location.host.toLowerCase()) return false;
+      return extraReject ? !extraReject(host, raw) : true;
+    } catch {
+      return false;
+    }
   }
 
   function goto(url) {
@@ -513,12 +537,13 @@
     if (barePath && !location.search) return null;
     const here = location.host.toLowerCase();
     const isExternal = (raw) => {
+      if (!isPlausibleUrl(raw)) return false;
       try {
         const u = new URL(raw);
-        return /^https?:$/.test(u.protocol) &&
-          u.host.toLowerCase() !== here &&
-          !EXCLUDE_HOSTS.some((re) => re.test(u.host.toLowerCase())) &&
-          !INFRA_HOST.test(u.host.toLowerCase());
+        const hostname = u.hostname.toLowerCase();
+        return u.host.toLowerCase() !== here &&
+          !EXCLUDE_HOSTS.some((re) => re.test(hostname)) &&
+          !isInfraHost(hostname);
       } catch {
         return false;
       }
@@ -568,8 +593,8 @@
     if (!form) return false;
     log('go-link form found');
     const submitBtn = await waitFor(() => {
-      const btn = form.querySelector('.get-link, button[type="submit"], button.btn-primary, input[type="submit"]') ||
-        (BUTTON_TEXTS.test(form.innerText || '') ? form.querySelector('button, input[type="submit"]') : null);
+      const btn = form.querySelector('.get-link:not([disabled]):not(.disabled), button[type="submit"]:not([disabled]):not(.disabled), button.btn-primary:not([disabled]):not(.disabled), input[type="submit"]:not([disabled]):not(.disabled)') ||
+        (BUTTON_TEXTS.test(form.innerText || '') ? form.querySelector('button:not([disabled]):not(.disabled), input[type="submit"]:not([disabled]):not(.disabled)') : null);
       return visible(btn) ? btn : null;
     }, 45000, 400);
     if (submitBtn) {
@@ -734,14 +759,14 @@
   // single resolveExternal(url) tried inline before navigating.
   async function handleServiceLastResort() {
     if (!/^bypass\.tools$/.test(location.host) || !location.search.includes('url=')) return false;
-    log('em bypass.tools, aguardando resolucao antes do ultimo recurso');
+    log('on bypass.tools, waiting for resolution before last resort');
     await sleep(5000);
-    // Se o bypass.tools resolveu e redirecionou, o host (ou a query) muda e nao repassamos.
+    // If bypass.tools resolved and redirected, host or query changed; do not forward.
     if (!/^bypass\.tools$/.test(location.host) || !location.search.includes('url=')) {
-      log('bypass.tools resolveu, nada a fazer');
+      log('bypass.tools resolved, nothing to do');
       return false;
     }
-    log('bypass.tools nao resolveu, ultimo recurso adbypass.org');
+    log('bypass.tools did not resolve, falling back to adbypass.org');
     return goto(`https://adbypass.org/bypass?bypass=${encodeURIComponent(location.href)}`);
   }
 
@@ -749,20 +774,7 @@
     const html = await gmGetText(`https://bypass.city/bypass?bypass=${encodeURIComponent(location.href)}`);
     if (!html) return false;
     const links = [...html.matchAll(/href="(https?:\/\/[^"]+)"/gi)].map((m) => m[1]);
-    const dest = links.find((u) => {
-      try {
-        const hu = new URL(u).host.toLowerCase();
-        return (
-          hu !== location.host.toLowerCase() &&
-          !/bypass\.city$/.test(hu) &&
-          !INFRA_HOST.test(hu) &&
-          !SOCIAL_HOST.test(hu) &&
-          !EXCLUDE_HOSTS.some((re) => re.test(hu))
-        );
-      } catch {
-        return false;
-      }
-    });
+    const dest = links.find((u) => isExternalDestination(u, (host) => /bypass\.city$/.test(host)));
     if (dest) {
       log('bypass.city returned destination');
       return goto(dest);
@@ -831,6 +843,10 @@
       if (typeof PAGE.grecaptcha?.getResponse === 'function' && PAGE.grecaptcha.getResponse()) return true;
       if (typeof PAGE.hcaptcha?.getResponse === 'function' && PAGE.hcaptcha.getResponse()) return true;
       if (typeof PAGE.turnstile?.getResponse === 'function' && PAGE.turnstile.getResponse()) return true;
+      const resp = document.querySelector(
+        'input[name="cf-turnstile-response"], input[name="g-recaptcha-response"], textarea[name="g-recaptcha-response"], input[name="h-captcha-response"], textarea[name="h-captcha-response"]',
+      );
+      if (resp?.value && resp.value.trim()) return true;
     } catch {}
     return false;
   }
@@ -973,7 +989,7 @@
     log('captcha present, waiting for manual solve...');
     const findActionable = () =>
       findByText(/\b(continue|proceed|get\s+link|free\s+download)\b/i) ||
-      document.querySelector('.get-link:not([disabled]), button[type="submit"]:not([disabled]), input[type="submit"]');
+      document.querySelector('.get-link:not([disabled]):not(.disabled), button[type="submit"]:not([disabled]):not(.disabled), input[type="submit"]:not([disabled]):not(.disabled)');
     const deadline = Date.now() + 60000;
     while (Date.now() < deadline) {
       const ready = findActionable();
@@ -987,7 +1003,7 @@
         await sleep(800);
         const btn =
           findByText(/^(continue|verify|confirm|proceed|submit|get link)$/i) ||
-          document.querySelector('.get-link:not([disabled]), button[type="submit"]:not([disabled]), input[type="submit"]');
+          document.querySelector('.get-link:not([disabled]):not(.disabled), button[type="submit"]:not([disabled]):not(.disabled), input[type="submit"]:not([disabled]):not(.disabled)');
         if (btn && visible(btn)) {
           fireClick(btn);
           return true;
@@ -1028,7 +1044,7 @@
     }, 2500);
     if (!field) return false;
     log('AdLinkFly template detected');
-    const form = field.closest('form') || field.parentElement;
+    const form = field.closest?.('form') || field.parentElement || document;
 
     let first = true;
     const deadline = Date.now() + 30000;
@@ -1046,7 +1062,7 @@
       if (invisible && !invisible.disabled) fireClick(invisible);
 
       const ready = document.querySelector('a.get-link:not(.disabled)[href]');
-      if (ready?.href && /^https?:\/\//i.test(ready.href)) {
+      if (ready?.href && isPlausibleUrl(ready.href) && !sameAsCurrent(ready.href)) {
         log('AdLinkFly: button unlocked by countdown');
         return goto(ready.href);
       }
@@ -1125,7 +1141,7 @@
       });
       const data = await res.json();
       const dest = data?.link;
-      if (typeof dest === 'string' && !isInfraHost(dest) && !/\.(png|jpe?g|gif|svg|webp|ico)(\?|$)/i.test(dest)) {
+      if (typeof dest === 'string' && validateDestination(dest).valid && !/\.(png|jpe?g|gif|svg|webp|ico)(\?|$)/i.test(dest)) {
         return goto(dest);
       }
       return false;
@@ -1305,56 +1321,52 @@
     return href ? goto(href) : false;
   }
 
+  function hostClickHandler(hostRe, selector, timeout = 9000, useVisibility = false) {
+    return async function () {
+      if (!hostRe.test(location.host)) return false;
+      return useVisibility ? clickWhen(selector, timeout) : clickSelectorWhen(selector, timeout);
+    };
+  }
+
+  function hostOpenHandler(hostRe, selector, timeout = 10000) {
+    return async function () {
+      if (!hostRe.test(location.host)) return false;
+      return openSelectorHref(selector, timeout);
+    };
+  }
+
+  function hostStageHandler(hostRe, steps) {
+    return async function () {
+      if (!hostRe.test(location.host)) return false;
+      let acted = false;
+      for (const rawStep of steps) {
+        const step = typeof rawStep === 'string' ? { sel: rawStep } : rawStep;
+        const timeout = step.timeout ?? 9000;
+        const ok = step.open
+          ? await openSelectorHref(step.sel, timeout)
+          : await clickSelectorWhen(step.sel, timeout);
+        if (ok) acted = true;
+      }
+      return acted;
+    };
+  }
+
   const GOO_ST_HOST = /(^|\.)(goo\.st|swzz\.xyz)$/;
-  async function handleGooSt() {
-    if (!GOO_ST_HOST.test(location.host)) return false;
-    return clickSelectorWhen('.btn-primary', 5000);
-  }
-
-  async function handle1ink() {
-    if (!/(^|\.)1ink\.cc$/.test(location.host)) return false;
-    return openSelectorHref('#countingbtn');
-  }
-
-  async function handleCpmlink() {
-    if (!/(^|\.)cpmlink\.net$/.test(location.host)) return false;
-    return openSelectorHref('#btn-main');
-  }
-
-  async function handleThinfi() {
-    if (!/(^|\.)thinfi\.com$/.test(location.host)) return false;
-    return openSelectorHref('div p a');
-  }
+  const handleGooSt = hostClickHandler(GOO_ST_HOST, '.btn-primary', 5000);
+  const handle1ink = hostOpenHandler(/(^|\.)1ink\.cc$/, '#countingbtn');
+  const handleCpmlink = hostOpenHandler(/(^|\.)cpmlink\.net$/, '#btn-main');
+  const handleThinfi = hostOpenHandler(/(^|\.)thinfi\.com$/, 'div p a');
 
   async function handleKimochi() {
     if (!/(^|\.)kimochi\.info$/.test(location.host) || !location.pathname.startsWith('/inter')) return false;
     return openSelectorHref('a#next');
   }
 
-  async function handleA2zapk() {
-    if (!/(^|\.)a2zapk\.(io|dev)$/.test(location.host)) return false;
-    return openSelectorHref('#dlbtn li a');
-  }
-
-  async function handleBlogmado() {
-    if (!/(^|\.)blogmado\.com$/.test(location.host)) return false;
-    return clickSelectorWhen('.btn', 5000);
-  }
-
-  async function handleMangalist() {
-    if (!/(^|\.)mangalist\.org$/.test(location.host)) return false;
-    return clickSelectorWhen('.btn-primary.url.text-center', 5000);
-  }
-
-  async function handleLinegee() {
-    if (!/(^|\.)linegee\.net$/.test(location.host)) return false;
-    return clickSelectorWhen('.btn-xs', 5000);
-  }
-
-  async function handleImagetwistNetlify() {
-    if (!/^imagetwist\.netlify\.app$/.test(location.host)) return false;
-    return openSelectorHref('center h2 p a, .btn-dark');
-  }
+  const handleA2zapk = hostOpenHandler(/(^|\.)a2zapk\.(io|dev)$/, '#dlbtn li a');
+  const handleBlogmado = hostClickHandler(/(^|\.)blogmado\.com$/, '.btn', 5000);
+  const handleMangalist = hostClickHandler(/(^|\.)mangalist\.org$/, '.btn-primary.url.text-center', 5000);
+  const handleLinegee = hostClickHandler(/(^|\.)linegee\.net$/, '.btn-xs', 5000);
+  const handleImagetwistNetlify = hostOpenHandler(/^imagetwist\.netlify\.app$/, 'center h2 p a, .btn-dark');
 
   const IMAGETWIST_HOST =
     /(^|\.)(imagetwist\.com|imagehaha\.com|imagenpic\.com|imageshimage\.com|imagexport\.com|croea\.com)$/;
@@ -1405,10 +1417,7 @@
     return false;
   }
 
-  async function handleUrlgalleries() {
-    if (!/(^|\.)urlgalleries\.net$/.test(location.host)) return false;
-    return clickSelectorWhen('#overlay.butstyle', 5000);
-  }
+  const handleUrlgalleries = hostClickHandler(/(^|\.)urlgalleries\.net$/, '#overlay.butstyle', 5000);
 
   async function handleHenTay() {
     if (!/(^|\.)hen-tay\.net$/.test(location.host) || !location.pathname.startsWith('/go/')) return false;
@@ -1422,23 +1431,18 @@
     return openSelectorHref('#wpsafe-link a');
   }
 
-  async function handleTribuntekno() {
-    if (!/(^|\.)tribuntekno\.com$/.test(location.host)) return false;
-    let clicked = false;
-    for (const sel of ['#lite-human-verif-button', '#lite-start-sora-button']) {
-      const el = await waitFor(sel, 5000);
-      if (el) {
-        fireClick(el);
-        clicked = true;
-      }
-    }
-    return clicked;
-  }
+  const handleTribuntekno = hostStageHandler(/(^|\.)tribuntekno\.com$/, [
+    { sel: '#lite-human-verif-button', timeout: 5000 },
+    { sel: '#lite-start-sora-button', timeout: 5000 },
+  ]);
+  const handleCuttty = hostClickHandler(/(^|\.)(cuttty\.com|cuty\.io)$/, '#submit-button', 9000);
 
-  async function handleCuttty() {
-    if (!/(^|\.)(cuttty\.com|cuty\.io)$/.test(location.host)) return false;
-    return clickSelectorWhen('#submit-button', 9000);
-  }
+  // Pahe-family flow observed on andradeatdev/auto-continue-shortlinks
+  // (GPL-3.0, behavior reference only - no code copied).
+  const SRNKY_HOST = /(^|\.)(srnky\.com|clksz\.com)$/;
+  const EXE_URLS_HOST = /(^|\.)(exe\.io|exe-urls\.com|exnion\.com)$/;
+  const SL_PRIMARY_HOST = /(^|\.)(textfrog\.com|eduify\.app|gamescrate\.app)$/;
+  const SAFEFILEKU_HOST = /(^|\.)safefileku\.com$/;
 
   async function handleSrnky() {
     if (!SRNKY_HOST.test(location.host)) return false;
@@ -1482,20 +1486,9 @@
     return clickWhen('.get-link:not(.disabled)', 8000);
   }
 
-  async function handleSafefileku() {
-    if (!SAFEFILEKU_HOST.test(location.host)) return false;
-    return clickWhen('button[type="submit"]:not([disabled])', 20000);
-  }
-
-  async function handleFir3() {
-    if (!/(^|\.)fir3\.net$/.test(location.host)) return false;
-    return clickSelectorWhen('.btn.btn-success.btn-lg.get-link', 12000);
-  }
-
-  async function handleGplinks() {
-    if (!/(^|\.)gplinks\.(co|com)$/.test(location.host)) return false;
-    return clickSelectorWhen('.get-link', 8000);
-  }
+  const handleSafefileku = hostClickHandler(SAFEFILEKU_HOST, 'button[type="submit"]:not([disabled])', 20000, true);
+  const handleFir3 = hostClickHandler(/(^|\.)fir3\.net$/, '.btn.btn-success.btn-lg.get-link', 12000);
+  const handleGplinks = hostClickHandler(/(^|\.)gplinks\.(co|com)$/, '.get-link', 8000);
 
   const ICUTLINK_HOST = /(^|\.)(icutlink\.com|zegtrends\.com)$/;
   async function handleIcutlink() {
@@ -1506,10 +1499,7 @@
     return openSelectorHref('.btn-success.btn-lg.get-link', 15000);
   }
 
-  async function handleTurkdown() {
-    if (!/^link\.turkdown\.com$/.test(location.host)) return false;
-    return openSelectorHref('.btn-success.btn-lg.get-link', 15000);
-  }
+  const handleTurkdown = hostOpenHandler(/^link\.turkdown\.com$/, '.btn-success.btn-lg.get-link', 15000);
 
   async function handleTutwuri() {
     if (!/(^|\.)tutwuri\.id$/.test(location.host)) return false;
@@ -1563,10 +1553,7 @@
     return true;
   }
 
-  async function handleRlu() {
-    if (!/^preview\.rlu\.ru$/.test(location.host)) return false;
-    return openSelectorHref('#content > .long_url > a');
-  }
+  const handleRlu = hostOpenHandler(/^preview\.rlu\.ru$/, '#content > .long_url > a');
 
   async function handleAdshnk() {
     if (!/(^|\.)(adshnk\.com|ashnk\.com|shrink-service\.it)$/.test(location.host)) return false;
@@ -1620,8 +1607,8 @@
     return m ? goto(m[0]) : false;
   }
 
-  function queryShadowDeep(selector, root = document, depth = 0, count = 0) {
-    if (depth > SHADOW_DEEP_MAX_DEPTH || count > SHADOW_DEEP_MAX_ELEMENTS) return null;
+  function queryShadowDeep(selector, root = document, depth = 0, state = { count: 0 }) {
+    if (depth > SHADOW_DEEP_MAX_DEPTH || state.count > SHADOW_DEEP_MAX_ELEMENTS) return null;
     try {
       const direct = root.querySelector(selector);
       if (direct) return direct;
@@ -1629,8 +1616,10 @@
     try {
       const els = root.querySelectorAll('*');
       for (const el of els) {
+        state.count += 1;
+        if (state.count > SHADOW_DEEP_MAX_ELEMENTS) return null;
         if (el.shadowRoot) {
-          const found = queryShadowDeep(selector, el.shadowRoot, depth + 1, count + 1);
+          const found = queryShadowDeep(selector, el.shadowRoot, depth + 1, state);
           if (found) return found;
         }
       }
@@ -1704,12 +1693,6 @@
   const UIIL_INK_HOST = /(^|\.)uiil\.ink$/;
   const VEXFILE_HOST = /(^|\.)vexfile\.com$/;
   const ZDRIVE_HOST = /(^|\.)zdrive\.to$/;
-  // Pahe-family flow observed on andradeatdev/auto-continue-shortlinks
-  // (GPL-3.0, behavior reference only - no code copied).
-  const SRNKY_HOST = /(^|\.)(srnky\.com|clksz\.com)$/;
-  const EXE_URLS_HOST = /(^|\.)(exe\.io|exe-urls\.com|exnion\.com)$/;
-  const SL_PRIMARY_HOST = /(^|\.)(textfrog\.com|eduify\.app|gamescrate\.app)$/;
-  const SAFEFILEKU_HOST = /(^|\.)safefileku\.com$/;
   async function handleForumdinheiro() {
     if (!FORUMDINHEIRO_HOST.test(location.host)) return false;
     log('forumdinheiro family detected, walking stage chain');
@@ -1775,25 +1758,10 @@
     return openSelectorHref('.btn-primary[href]:not(.disabled)', 9000);
   }
 
-  async function handleApkadmin() {
-    if (!APKADMIN_HOST.test(location.host)) return false;
-    return clickSelectorWhen('#downloadbtn', 9000);
-  }
-
-  async function handleAvnsgames() {
-    if (!AVNSGAMES_HOST.test(location.host)) return false;
-    return clickSelectorWhen('#getnewlink', 9000);
-  }
-
-  async function handleBitly() {
-    if (!BITLY_HOST.test(location.host)) return false;
-    return clickSelectorWhen('[id="action:continue"]', 9000);
-  }
-
-  async function handleBlogAdlinkClick() {
-    if (!BLOG_ADLINK_CLICK_HOST.test(location.host)) return false;
-    return clickSelectorWhen('.btn.get-link', 9000);
-  }
+  const handleApkadmin = hostClickHandler(APKADMIN_HOST, '#downloadbtn');
+  const handleAvnsgames = hostClickHandler(AVNSGAMES_HOST, '#getnewlink');
+  const handleBitly = hostClickHandler(BITLY_HOST, '[id="action:continue"]');
+  const handleBlogAdlinkClick = hostClickHandler(BLOG_ADLINK_CLICK_HOST, '.btn.get-link');
 
   async function handleDatanodes() {
     if (!DATANODES_HOST.test(location.host)) return false;
@@ -1806,25 +1774,10 @@
     return acted;
   }
 
-  async function handleEnMrproblogger() {
-    if (!EN_MRPROBLOGGER_HOST.test(location.host)) return false;
-    return clickSelectorWhen('.get-link:not(.disabled)', 9000);
-  }
-
-  async function handleFilekeeper() {
-    if (!FILEKEEPER_HOST.test(location.host)) return false;
-    return clickSelectorWhen('#download-button', 9000);
-  }
-
-  async function handleFuckingFast() {
-    if (!FUCKINGFAST_HOST.test(location.host)) return false;
-    return clickSelectorWhen('.link-button', 9000);
-  }
-
-  async function handleHorrorpay() {
-    if (!HORRORPAY_HOST.test(location.host)) return false;
-    return clickSelectorWhen('.get-link:not(.disabled)', 9000);
-  }
+  const handleEnMrproblogger = hostClickHandler(EN_MRPROBLOGGER_HOST, '.get-link:not(.disabled)');
+  const handleFilekeeper = hostClickHandler(FILEKEEPER_HOST, '#download-button');
+  const handleFuckingFast = hostClickHandler(FUCKINGFAST_HOST, '.link-button');
+  const handleHorrorpay = hostClickHandler(HORRORPAY_HOST, '.get-link:not(.disabled)');
 
   async function handleCloudUnblockedGames() {
     if (!CLOUD_UNBLOCKED_GAMES_HOST.test(location.host)) return false;
@@ -1837,165 +1790,35 @@
     return acted;
   }
 
-  async function handleCloudfam() {
-    if (!CLOUdfAM_HOST.test(location.host)) return false;
-    let acted = false;
-    for (const sel of ['#btn-clean-continue[href]', '#cf-btn-free[href]', '#free-btn[href]', '#cf-dl-btn[href]']) {
-      if (await openSelectorHref(sel, 5000)) acted = true;
-    }
-    return acted;
-  }
+  const handleCloudfam = hostStageHandler(
+    CLOUdfAM_HOST,
+    ['#btn-clean-continue[href]', '#cf-btn-free[href]', '#free-btn[href]', '#cf-dl-btn[href]'].map((sel) => ({
+      sel,
+      open: true,
+      timeout: 5000,
+    })),
+  );
+  const handleFilespayouts = hostClickHandler(FILESPAYOUTS_HOST, '#method_free');
+  const handleInshorturlIn = hostOpenHandler(INSHORTURL_IN_HOST, '#ts-get-link[href^="https"]', 9000);
+  const handleMahitimanch = hostStageHandler(MAHITIMANCH_HOST, ['#link', '#linkx', { sel: '#gtelinkbtn', open: true }]);
+  const handleShrinkmeClick = hostStageHandler(SHRINKME_CLICK_HOST, ['.btn-primary:not([disabled])', '.get-link:not(.disabled)']);
+  const handleToolkitInshorturl = hostOpenHandler(TOOLKIT_INSHORTURL_HOST, '#lkActions a[href]', 9000);
+  const handleUiilInk = hostStageHandler(UIIL_INK_HOST, ['#form-continue [type="submit"]', '#multiLinkBtn:not(.disabled)']);
+  const handleVexfile = hostClickHandler(VEXFILE_HOST, '.generate-link:not(.blocked)');
+  const handleZdrive = hostStageHandler(ZDRIVE_HOST, ['#freeBtn', '#down_1Form button', '#down_2Form button', '.btn-download:not(.disabled)']);
+  const handleAknewz = hostStageHandler(AKNEWZ_HOST, ['#next', '#scroll:not(.hidden)', '[id="surl"]']);
+  const handleAradmag = hostStageHandler(ARADMAG_HOST, ['[id^="ow_step"]:last-of-type button', '#offerContinueBtn', '#continueBtn:not([disabled])']);
+  const handleFinanceHost = hostStageHandler(FINANCE_HOST, ['#startButton', 'a[href="#getmylink"]', '#getnewlink']);
+  const handleJobzhub = hostStageHandler(JOBBZHUB_HOST, ['#next', '#scroll', '#glink', '[id="surl"]']);
+  const handleLnbz = hostStageHandler(LNBZ_HOST, ['[id="continue"]', { sel: '.get-link:not(.disabled)', open: true }]);
+  const handleNerventualken = hostClickHandler(NERVENTUALKEN_HOST, '[id="go"]');
+  const handleSafelinkearn = hostClickHandler(SAFELINKEARN_HOST, '.open-btn');
+  const handleSpeedyLinks = hostStageHandler(SPEEDY_LINKS_HOST, ['[data-task]', '.d31-unlock-btn.enabled']);
+  const handleToolskitpro = hostStageHandler(TOOLSKITPRO_HOST, ['.show #afterBtn', '#nxt', '#getl']);
+  const handleXut = hostStageHandler(XUT_HOST, ['#sl-primary:not([disabled])', { sel: '.get-link:not(.disabled)', open: true }]);
+  const handleFclc = hostStageHandler(FCLC_HOST, ['button#hCaptchaShortlink', 'button#submitBtn']);
+  const handleThemezon = hostStageHandler(THEMEZON_HOST, ['button#smg-arm:not([disabled])', 'form:not([hidden]) .smg-go:not([disabled])']);
 
-  async function handleFilespayouts() {
-    if (!FILESPAYOUTS_HOST.test(location.host)) return false;
-    return clickSelectorWhen('#method_free', 9000);
-  }
-
-  async function handleInshorturlIn() {
-    if (!INSHORTURL_IN_HOST.test(location.host)) return false;
-    return openSelectorHref('#ts-get-link[href^="https"]', 9000);
-  }
-
-  async function handleMahitimanch() {
-    if (!MAHITIMANCH_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('#link', 9000)) acted = true;
-    if (await clickSelectorWhen('#linkx', 9000)) acted = true;
-    if (await openSelectorHref('#gtelinkbtn', 9000)) acted = true;
-    return acted;
-  }
-
-  async function handleShrinkmeClick() {
-    if (!SHRINKME_CLICK_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('.btn-primary:not([disabled])', 9000)) acted = true;
-    if (await clickSelectorWhen('.get-link:not(.disabled)', 9000)) acted = true;
-    return acted;
-  }
-
-  async function handleToolkitInshorturl() {
-    if (!TOOLKIT_INSHORTURL_HOST.test(location.host)) return false;
-    return openSelectorHref('#lkActions a[href]', 9000);
-  }
-
-  async function handleUiilInk() {
-    if (!UIIL_INK_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('#form-continue [type="submit"]', 9000)) acted = true;
-    if (await clickSelectorWhen('#multiLinkBtn:not(.disabled)', 9000)) acted = true;
-    return acted;
-  }
-
-  async function handleVexfile() {
-    if (!VEXFILE_HOST.test(location.host)) return false;
-    return clickSelectorWhen('.generate-link:not(.blocked)', 9000);
-  }
-
-  async function handleZdrive() {
-    if (!ZDRIVE_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('#freeBtn', 9000)) acted = true;
-    if (await clickSelectorWhen('#down_1Form button', 9000)) acted = true;
-    if (await clickSelectorWhen('#down_2Form button', 9000)) acted = true;
-    if (await clickSelectorWhen('.btn-download:not(.disabled)', 9000)) acted = true;
-    return acted;
-  }
-
-  async function handleAknewz() {
-    if (!AKNEWZ_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('#next', 9000)) acted = true;
-    if (await clickSelectorWhen('#scroll:not(.hidden)', 9000)) acted = true;
-    if (await clickSelectorWhen('[id="surl"]', 9000)) acted = true;
-    return acted;
-  }
-
-  async function handleAradmag() {
-    if (!ARADMAG_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('[id^="ow_step"]:last-of-type button', 9000)) acted = true;
-    if (await clickSelectorWhen('#offerContinueBtn', 9000)) acted = true;
-    if (await clickSelectorWhen('#continueBtn:not([disabled])', 9000)) acted = true;
-    return acted;
-  }
-
-  async function handleFinanceHost() {
-    if (!FINANCE_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('#startButton', 9000)) acted = true;
-    if (await clickSelectorWhen('a[href="#getmylink"]', 9000)) acted = true;
-    if (await clickSelectorWhen('#getnewlink', 9000)) acted = true;
-    return acted;
-  }
-
-  async function handleJobzhub() {
-    if (!JOBBZHUB_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('#next', 9000)) acted = true;
-    if (await clickSelectorWhen('#scroll', 9000)) acted = true;
-    if (await clickSelectorWhen('#glink', 9000)) acted = true;
-    if (await clickSelectorWhen('[id="surl"]', 9000)) acted = true;
-    return acted;
-  }
-
-  async function handleLnbz() {
-    if (!LNBZ_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('[id="continue"]', 9000)) acted = true;
-    if (await openSelectorHref('.get-link:not(.disabled)', 9000)) acted = true;
-    return acted;
-  }
-
-  async function handleNerventualken() {
-    if (!NERVENTUALKEN_HOST.test(location.host)) return false;
-    return clickSelectorWhen('[id="go"]', 9000);
-  }
-
-  async function handleSafelinkearn() {
-    if (!SAFELINKEARN_HOST.test(location.host)) return false;
-    return clickSelectorWhen('.open-btn', 9000);
-  }
-
-  async function handleSpeedyLinks() {
-    if (!SPEEDY_LINKS_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('[data-task]', 9000)) acted = true;
-    if (await clickSelectorWhen('.d31-unlock-btn.enabled', 9000)) acted = true;
-    return acted;
-  }
-
-  async function handleToolskitpro() {
-    if (!TOOLSKITPRO_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('.show #afterBtn', 9000)) acted = true;
-    if (await clickSelectorWhen('#nxt', 9000)) acted = true;
-    if (await clickSelectorWhen('#getl', 9000)) acted = true;
-    return acted;
-  }
-
-  async function handleXut() {
-    if (!XUT_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('#sl-primary:not([disabled])', 9000)) acted = true;
-    if (await openSelectorHref('.get-link:not(.disabled)', 9000)) acted = true;
-    return acted;
-  }
-
-  async function handleFclc() {
-    if (!FCLC_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('button#hCaptchaShortlink', 9000)) acted = true;
-    if (await clickSelectorWhen('button#submitBtn', 9000)) acted = true;
-    return acted;
-  }
-
-  async function handleThemezon() {
-    if (!THEMEZON_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('button#smg-arm:not([disabled])', 9000)) acted = true;
-    if (await clickSelectorWhen('form:not([hidden]) .smg-go:not([disabled])', 9000)) acted = true;
-    return acted;
-  }
   async function handleIntercelestial() {
     if (!INTERCELESTIAL_HOST.test(location.host)) return false;
     let acted = false;
@@ -2006,21 +1829,11 @@
     return acted;
   }
 
-  async function handlePahePlus() {
-    if (!PAHE_PLUS_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('[id="invisibleCaptchaShortlink"]:not([disabled])', 9000)) acted = true;
-    if (await openSelectorHref('.get-link[href^="https://"]:not(.disabled)', 9000)) acted = true;
-    return acted;
-  }
-  async function handleDevuploads() {
-    if (!DEVUPLOADS_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('#gdl', 9000)) acted = true;
-    if (await clickSelectorWhen('#gdlf', 9000)) acted = true;
-    if (await clickSelectorWhen('#dln', 9000)) acted = true;
-    return acted;
-  }
+  const handlePahePlus = hostStageHandler(PAHE_PLUS_HOST, [
+    '[id="invisibleCaptchaShortlink"]:not([disabled])',
+    { sel: '.get-link[href^="https://"]:not(.disabled)', open: true },
+  ]);
+  const handleDevuploads = hostStageHandler(DEVUPLOADS_HOST, ['#gdl', '#gdlf', '#dln']);
 
   async function handlePndk() {
     if (!PNDK_HOST.test(location.host)) return false;
@@ -2077,21 +1890,8 @@
     }
     return acted;
   }
-  async function handleFileUploadOrg() {
-    if (!FILE_UPLOAD_ORG_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('button[name="method_free"]', 9000)) acted = true;
-    if (await clickSelectorWhen('#downloadbtn:not([disabled])', 9000)) acted = true;
-    return acted;
-  }
-
-  async function handleUpfilesgo() {
-    if (!UPFILESGO_HOST.test(location.host)) return false;
-    let acted = false;
-    if (await clickSelectorWhen('#link-button-free:not([disabled])', 9000)) acted = true;
-    if (await clickSelectorWhen('#file-captcha #link-button:not([disabled])', 9000)) acted = true;
-    return acted;
-  }
+  const handleFileUploadOrg = hostStageHandler(FILE_UPLOAD_ORG_HOST, ['button[name="method_free"]', '#downloadbtn:not([disabled])']);
+  const handleUpfilesgo = hostStageHandler(UPFILESGO_HOST, ['#link-button-free:not([disabled])', '#file-captcha #link-button:not([disabled])']);
   async function handleTokenLink() {
     if (!TOKEN_HOST.test(location.host)) return false;
     log('token shortener detected');
@@ -2102,7 +1902,7 @@
         if (url) return { kind: 'url', value: url };
       }
       const link = document.querySelector('a.get-link:not(.disabled)[href]');
-      if (link?.href && link.href !== location.href && !/^javascript:/i.test(link.href)) {
+      if (link?.href && isPlausibleUrl(link.href) && !sameAsCurrent(link.href)) {
         return { kind: 'url', value: link.href };
       }
       return null;
@@ -2232,7 +2032,7 @@
     PAGE.__slBstlarHooked = true;
     log('bstlar.com detected, intercepting tasks XHR');
     const originalOpen = XMLHttpRequest.prototype.open;
-    XMLHttpRequest.prototype.open = function (...args) {
+    const wrappedOpen = function (...args) {
       this.addEventListener('load', async () => {
         try {
           if (!this.responseText?.includes('tasks')) return;
@@ -2252,9 +2052,10 @@
       });
       return originalOpen.apply(this, args);
     };
+    XMLHttpRequest.prototype.open = wrappedOpen;
     // Restore original open after 5 minutes to avoid leaking the hook
     const restore = setTimeout(() => {
-      if (XMLHttpRequest.prototype.open !== originalOpen) {
+      if (XMLHttpRequest.prototype.open === wrappedOpen) {
         XMLHttpRequest.prototype.open = originalOpen;
         PAGE.__slBstlarHooked = false;
       }
@@ -2270,43 +2071,46 @@
     return false;
   }
 
-  function solveMathCaptcha(root = document) {
-    const source = root.body?.innerText || '';
-    // sqrt(N) pattern
+  function solveMathExpression(source) {
+    if (!source) return null;
     const sqrtMatch = source.match(/sqrt\s*\(\s*(\d{1,4})\s*\)/i);
     if (sqrtMatch) {
       const n = Number(sqrtMatch[1]);
-      const result = Math.round(Math.sqrt(n));
-      const input = root.querySelector('input[name*="captcha" i], input[id*="captcha" i], input[placeholder*="captcha" i], input[placeholder*="answer" i]');
-      if (input && input.value.trim() === '') {
-        input.value = String(result);
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-        log(`math captcha solved: sqrt(${n}) = ${result}`);
-        return true;
+      return { expr: `sqrt(${n})`, result: Math.round(Math.sqrt(n)) };
+    }
+    const pattern = /(?:^|[^.\w-])(\d{1,4})\s*([+\-*/x])\s*(\d{1,4})(?![.\-/x*+\d])/gi;
+    for (const match of source.matchAll(pattern)) {
+      const [, aRaw, opRaw, bRaw] = match;
+      // Skip bare resolution strings like 1920x1080 when there is no spaces/prompt.
+      if (opRaw.toLowerCase() === 'x' && match[0].indexOf(' ') === -1 && Number(aRaw) >= 100 && Number(bRaw) >= 100) {
+        continue;
       }
+      const a = Number(aRaw);
+      const b = Number(bRaw);
+      let result = null;
+      switch (opRaw.toLowerCase()) {
+        case '+': result = a + b; break;
+        case '-': result = a - b; break;
+        case '*': case 'x': result = a * b; break;
+        case '/': result = b !== 0 ? Math.round(a / b) : null; break;
+        default: break;
+      }
+      if (result !== null) return { expr: `${a} ${opRaw} ${b}`, result };
     }
-    // Standard arithmetic: a + b, a - b, a * x b, a / b
-    const match = source.match(/(\d{1,4})\s*([+\-*/x])\s*(\d{1,4})/);
-    if (!match) return false;
-    const [, aRaw, opRaw, bRaw] = match;
-    const a = Number(aRaw);
-    const b = Number(bRaw);
-    let result = null;
-    switch (opRaw) {
-      case '+': result = a + b; break;
-      case '-': result = a - b; break;
-      case '*': case 'x': result = a * b; break;
-      case '/': result = b !== 0 ? Math.round(a / b) : null; break;
-      default: return false;
-    }
-    if (result === null) return false;
+    return null;
+  }
+
+  function solveMathCaptcha(root = document) {
     const input = root.querySelector('input[name*="captcha" i], input[id*="captcha" i], input[placeholder*="captcha" i], input[placeholder*="answer" i]');
-    if (!input || input.value.trim() !== '') return false;
-    input.value = String(result);
+    if (!input || (input.value || '').trim() !== '') return false;
+    const scope = input.closest?.('form, .captcha, [class*="captcha" i], [id*="captcha" i]') || input.parentElement;
+    const localText = scope ? (scope.innerText || scope.textContent || '') : '';
+    const solved = solveMathExpression(localText) || solveMathExpression(root.body?.innerText || '');
+    if (!solved) return false;
+    input.value = String(solved.result);
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
-    log(`math captcha solved: ${a} ${opRaw} ${b} = ${result}`);
+    log(`math captcha solved: ${solved.expr} = ${solved.result}`);
     return true;
   }
 
@@ -2335,13 +2139,7 @@
   function recordNetworkCandidate(raw, field, confidence) {
     try {
       const u = new URL(String(raw).replace(/\\u002F/gi, '/'));
-      const host = u.host.toLowerCase();
-      if (
-        u.host &&
-        host !== location.host.toLowerCase() &&
-        !EXCLUDE_HOSTS.some((re) => re.test(host)) &&
-        !isInfraHost(host)
-      ) {
+      if (isExternalDestination(u.href)) {
         TRACE.candidates.push({ url: u.href, source: 'network-capture', field, confidence });
         if (confidence > capturedDestConfidence) {
           capturedDestUrl = u.href;
@@ -2402,11 +2200,7 @@
         }
       : null;
     if (wrappedFetch) PAGE.fetch = wrappedFetch;
-    const origOpen = XMLHttpRequest.prototype.open;
     const origSend = XMLHttpRequest.prototype.send;
-    const wrappedOpen = function (...args) {
-      return origOpen.apply(this, args);
-    };
     const wrappedSend = function (...args) {
       try {
         scanRequestBody(args[0]);
@@ -2420,16 +2214,15 @@
       }
       return origSend.apply(this, args);
     };
-    XMLHttpRequest.prototype.open = wrappedOpen;
     XMLHttpRequest.prototype.send = wrappedSend;
-    netWrap = { origFetch, wrappedFetch, origOpen, wrappedOpen, origSend, wrappedSend };
+    netWrap = { origFetch, wrappedFetch, origSend, wrappedSend };
   }
 
   function disableNetCapture() {
+    PAGE.__slNetCapturing = false;
     if (!netWrap) return;
     try {
       if (netWrap.wrappedFetch && PAGE.fetch === netWrap.wrappedFetch) PAGE.fetch = netWrap.origFetch;
-      if (XMLHttpRequest.prototype.open === netWrap.wrappedOpen) XMLHttpRequest.prototype.open = netWrap.origOpen;
       if (XMLHttpRequest.prototype.send === netWrap.wrappedSend) XMLHttpRequest.prototype.send = netWrap.origSend;
     } catch {}
     netWrap = null;
@@ -2799,11 +2592,6 @@
   // <img> itself.
   async function handleImageHost() {
     if (!IMAGE_HOSTS.test(location.host)) return false;
-    for (const sel of ['.overlay', '#overlay', '.modal-backdrop', '[class*="overlay" i]', '#adblock-bg']) {
-      try {
-        document.querySelectorAll(sel).forEach((el) => el.remove());
-      } catch {}
-    }
     // Chevereto-family fast-path: the direct file is advertised in the head.
     try {
       const imageSrc = document.querySelector('link[rel="image_src"]');
@@ -2812,6 +2600,14 @@
         return goto(imageSrc.href);
       }
     } catch {}
+    for (const sel of ['.overlay', '#overlay', '.modal-backdrop', '[class*="overlay" i]', '#adblock-bg']) {
+      try {
+        document.querySelectorAll(sel).forEach((el) => {
+          if (el.querySelector?.('#image, img.main-image, img.img-responsive, img[src*="/images/"], a.direct-link')) return;
+          el.remove();
+        });
+      } catch {}
+    }
     const anchorSelectors = [
       'a.direct-link',
       'a.btn-download',
@@ -2886,17 +2682,10 @@
     const text = document.body?.innerText || '';
     const urls = text.match(/https?:\/\/[^\s<>"')\]]+/g) || [];
     for (const url of urls) {
-      try {
-        const u = new URL(url);
-        if (
-          u.host !== location.host.toLowerCase() &&
-          !EXCLUDE_HOSTS.some((re) => re.test(u.host.toLowerCase())) &&
-          !INFRA_HOST.test(u.host.toLowerCase())
-        ) {
-          log('paste-extract: found destination in paste');
-          return goto(url);
-        }
-      } catch {}
+      if (isExternalDestination(url)) {
+        log('paste-extract: found destination in paste');
+        return goto(url);
+      }
     }
     log('paste-extract: no valid destination found in paste');
     return false;

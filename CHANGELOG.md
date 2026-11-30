@@ -1,3 +1,18 @@
+## 1.14.20 — 2026-11-29
+
+### Fixed
+- **Avoid layout thrashing in `findByText()`:** pre-filter candidate elements by text before calling `visible()` (`getComputedStyle` / `getBoundingClientRect`), cutting style/layout reads during `looksLikeShortlink()` on ordinary pages.
+- **Scoped math captcha parsing:** `solveMathCaptcha()` now checks the captcha container before falling back to `body.innerText` and skips ISO dates (`YYYY-MM-DD`) and screen resolutions (`1920x1080`).
+- **Disabled control checks:** `visible()`, `handleGoLinkForm()`, and `handleManualCaptcha()` now reject elements with `.disabled` class or `aria-disabled="true"` in addition to `[disabled]`.
+- **AdLinkFly & token-link `#` anchor guard:** `handleAdLinkFly()` and `handleTokenLink()` ignore `a.get-link` hrefs pointing to the current page (such as `#`) instead of aborting their retry/wait loop.
+- **Safe overlay stripping on image hosts:** `handleImageHost()` checks `link[rel="image_src"]` first and skips removing overlay elements that wrap the main image or direct link.
+- **Shadow DOM element cap:** `queryShadowDeep()` now tracks visited elements in a shared counter so `SHADOW_DEEP_MAX_ELEMENTS` is enforced across the full traversal.
+- **Unified destination validation & XHR hook lifecycle:** `handleBypassCity()`, `handlePasteExtract()`, `recordNetworkCandidate()`, `handleRekonise()`, and `isInfraHost()` share centralized `validateDestination()` / `isExternalDestination()` checks; `installNetworkDestCapture()` no longer wraps `XMLHttpRequest.prototype.open` unnecessarily, and `disableNetCapture()` resets `PAGE.__slNetCapturing`.
+- **Solved-response detection:** `captchaSolved()` now recognizes non-empty Turnstile/reCAPTCHA/hCaptcha response inputs even when the widget API is unavailable.
+
+### Changed
+- Consolidated 50 single-selector and multi-stage port handlers via `hostClickHandler`, `hostOpenHandler`, and `hostStageHandler` while preserving all rule order and exports; normalized `handleServiceLastResort()` logs to English.
+
 ## 1.14.19 — 2026-11-28
 
 ### Fixed
