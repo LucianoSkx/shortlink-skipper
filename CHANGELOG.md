@@ -1,3 +1,8 @@
+## 1.14.23 — 2026-12-01
+
+### Fixed
+- **`l.urlike.net` still `Bad Request` after countdown:** `POST /links/go` requires `X-Requested-With: XMLHttpRequest` (jQuery `$.ajax` sets it); without it the server returns `{"status":"error","message":"Bad Request."}` even after the 5s wait. `postForm()` now sends that header so `l.urlike.net/T3rdb9` → `mediafire.com/file/ezolosrezarniz5` without the alert/modal.
+
 ## 1.14.22 — 2026-12-01
 
 ### Fixed
