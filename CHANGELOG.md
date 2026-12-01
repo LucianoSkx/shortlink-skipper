@@ -1,3 +1,8 @@
+## 1.14.21 — 2026-12-01
+
+### Fixed
+- **Support `l.urlike.net` (AdLinkFly):** generic AdLinkFly flow (`form#go-link` + `ad_form_data`, 5s timer validated server-side). Added to `ADLINKFLY_HOSTS`.
+
 ## 1.14.20 — 2026-11-29
 
 ### Fixed
