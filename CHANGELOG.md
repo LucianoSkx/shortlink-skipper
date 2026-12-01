@@ -1,3 +1,8 @@
+## 1.14.22 — 2026-12-01
+
+### Fixed
+- **`l.urlike.net` `Bad Request` alert blocking the page:** `handleAdLinkFly()` fired `POST /links/go` immediately after finding `ad_form_data`, but the server enforces the real countdown (`counter_value=5s`) and returns `{"status":"error","message":"Bad Request"}` shown as `alert("Bad Request")` behind a modal (screenshot). The handler now waits out the countdown before the first POST, `installEarlyHooks()` suppresses that alert early, and `prepareBoost()` no longer accelerates AdLinkFly hosts.
+
 ## 1.14.21 — 2026-12-01
 
 ### Fixed

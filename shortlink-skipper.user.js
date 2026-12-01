@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Shortlink Skipper
 // @namespace    https://github.com/LucianoSkx
-// @version      1.14.21
+// @version      1.14.22
 // @description  Automatically skips link shorteners: speeds up countdowns, clicks final buttons, extracts the destination from the URL, blocks popups and anti-adblock warnings.
 // @author       Luciano
 // @license      MIT
@@ -1046,15 +1046,31 @@
     log('AdLinkFly template detected');
     const form = field.closest?.('form') || field.parentElement || document;
 
-    let first = true;
+    // Server enforces the real countdown (urlike.net counter_value=5s):
+    // early POST -> {"status":"error","message":"Bad Request"} surfaced as
+    // alert("Bad Request") that blocks the page behind a modal (screenshot).
+    // Wait out the countdown before the first POST and suppress that alert.
+    let origAlert = null;
+    try {
+      origAlert = PAGE.alert;
+      PAGE.alert = function () {};
+    } catch {}
+    let initialWaitMs = 6000;
+    try {
+      const m = document.body?.innerText?.match(/(\d+)\s*seconds?/i);
+      const n = m ? parseInt(m[1], 10) : NaN;
+      if (n > 0 && n <= 30) initialWaitMs = n * 1000 + 800;
+      const gv = PAGE.counter_value ?? PAGE.countdown ?? null;
+      if (typeof gv === 'number' && gv > 0 && gv <= 30) initialWaitMs = Math.max(initialWaitMs, gv * 1000 + 500);
+    } catch {}
+    await sleep(initialWaitMs);
+
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
-      if (!first) await sleep(5000);
-      first = false;
-
       const json = await postForm('/links/go', hiddenFields(form)).catch(() => null);
       if (json?.url) {
         log('AdLinkFly: destination obtained');
+        try { if (origAlert) PAGE.alert = origAlert; } catch {}
         return goto(json.url);
       }
 
@@ -1064,9 +1080,12 @@
       const ready = document.querySelector('a.get-link:not(.disabled)[href]');
       if (ready?.href && isPlausibleUrl(ready.href) && !sameAsCurrent(ready.href)) {
         log('AdLinkFly: button unlocked by countdown');
+        try { if (origAlert) PAGE.alert = origAlert; } catch {}
         return goto(ready.href);
       }
+      await sleep(5000);
     }
+    try { if (origAlert) PAGE.alert = origAlert; } catch {}
     log('AdLinkFly: no destination after retries');
     return false;
   }
@@ -2240,6 +2259,10 @@
 
   function prepareBoost(factor = BOOST_FACTOR) {
     if (boostWrap || cfQuiet || cfStandby) return;
+    // AdLinkFly (urlike.net etc) enforces a real server-side countdown
+    // (counter_value=5s). Boosting fires its XHR before the server allows it,
+    // which shows alert("Bad Request") and blocks behind a modal.
+    if (ADLINKFLY_HOSTS.test(location.host)) return;
     // Two tiers, decided once at install: without any captcha widget the
     // countdowns can run much hotter; with one present stay conservative --
     // widget timing telemetry breaks under aggressive speed-up.
@@ -2913,6 +2936,18 @@
     if (LOOTLABS_HOST.test(location.host)) installLootlabsWsHook();
     else if (BSTLAR_HOST.test(location.host)) installBstlarXhrHook();
     else if (LOOTLINK_HOST.test(location.host)) installLootLinkFetchCapture();
+    // AdLinkFly (urlike.net etc): early XHR returns Bad Request if fired
+    // before the server-side countdown; some templates surface that as
+    // alert("Bad Request") behind a blocking modal. Suppress that noise
+    // early so the countdown can finish.
+    if (ADLINKFLY_HOSTS.test(location.host) && !PAGE.__slAlertPatched) {
+      PAGE.__slAlertPatched = true;
+      const orig = PAGE.alert;
+      PAGE.alert = function (msg) {
+        if (typeof msg === 'string' && /bad request/i.test(msg)) return;
+        return orig.apply(this, arguments);
+      };
+    }
   }
 
   // --- local telemetry ----------------------------------------------------
