@@ -163,6 +163,26 @@ test('validateDestination rejects denylisted hosts even with an explicit port', 
   }
 });
 
+test('validateDestination rejects same-network shortlink destinations (boost ad rotation)', () => {
+  const h = load({ href: 'https://boost.ink/abc', querySelector: () => null });
+  for (const url of ['https://bst.gg/uz8mbl', 'https://boost.ink/xq4yof', 'https://sub.boost.ink/a']) {
+    const v = h.api.validateDestination(url);
+    assert.strictEqual(v.valid, false, `${url} must be rejected`);
+    assert.match(v.reason, /same-network/, `${url} reason identifies ad rotation`);
+  }
+});
+
+test('resolverSafeUrl strips credential-like query params and keeps the rest', () => {
+  const h = load({ href: 'https://short.site.example/abc', querySelector: () => null });
+  const out = h.api.resolverSafeUrl('https://dest.example/f?token=abc123&ref=news&api_key=zzz&email=a@b.c&path=/x');
+  const u = new URL(out);
+  assert.strictEqual(u.searchParams.has('token'), false);
+  assert.strictEqual(u.searchParams.has('api_key'), false);
+  assert.strictEqual(u.searchParams.has('email'), false);
+  assert.strictEqual(u.searchParams.get('ref'), 'news');
+  assert.strictEqual(u.pathname, '/f');
+});
+
 test('goto() refuses excluded destinations and records them on the trace', () => {
   const h = load({ href: 'https://short.site.example/abc', querySelector: () => null });
   const ok = h.api.goto('https://mail.google.com/mail/u/0/');
@@ -311,6 +331,26 @@ test('resolveExternal falls through to null when the API fails, and delegation s
   const ok = await h.api.handleExternalService();
   assert.ok(ok, 'handleExternalService delegates to bypass.tools after resolver failure');
   assert.ok(h.navs.some((u) => u.startsWith('https://bypass.tools/bypass?url=')));
+});
+
+test('delegation loop guard: bounce-back to the same link does not delegate again', async () => {
+  const store = {};
+  const gmGet = (k, d) => (k in store ? store[k] : d);
+  const gmSet = (k, v) => { store[k] = v; };
+  const mk = () => {
+    const h = load({ href: 'https://work.ink/something', querySelector: () => null });
+    h.sandbox.GM_getValue = gmGet;
+    h.sandbox.GM_setValue = gmSet;
+    h.setGmXhr((opts) => opts.onerror());
+    return h;
+  };
+  const first = mk();
+  assert.ok(await first.api.handleExternalService(), 'first attempt delegates to bypass.tools');
+  assert.ok(first.navs.some((u) => u.startsWith('https://bypass.tools/bypass?url=')));
+  assert.strictEqual(await first.api.handleExternalService(), false, 'same-page retry stands by');
+  const bounced = mk();
+  assert.strictEqual(await bounced.api.handleExternalService(), false, 'bounce-back in a new document still stands by (GM guard)');
+  assert.strictEqual(bounced.navs.length, 0, 'no second delegation navigation');
 });
 
 test('circuit breaker skips a resolver after repeated failures', async () => {

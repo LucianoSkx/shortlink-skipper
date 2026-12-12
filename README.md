@@ -70,7 +70,7 @@ unlockers) are detected and left alone — they validate server-side.
 | `wp-content-lock` | WordPress content-lock: waits out the timer, follows the external get-link |
 | `zafree-link-view` | Fills za.gl's coordinate challenge and submits |
 | `setc-form` / landing forms | Follows `form#setc` action; decodes base64 `go` field on `form#landing` |
-| `boost-ink` | Fetches own source, decodes payload behind internal marker key |
+| `boost-ink` | Fetches own source, decodes payload behind internal marker key; payloads pointing back to boost.ink/bst.gg are rejected as ad rotation |
 | `linkvertise-easy` | Extracts destination from Linkvertise `?r=` / `#r=` (base64) |
 | `adlinkfly-hosts` | Host-gated AdLinkFly family: serializes hidden fields, POSTs `/links/go` |
 | `external-service` | Hardened links (Linkvertise hard case, loot-links, admaven, work.ink/`work-direct.ink`, `link-unlock.com`, `lockr.so`/`.net`/`.to`): queries the free trw.lat API for an instant destination, then [bypass.tools](https://bypass.tools) |
@@ -163,10 +163,10 @@ Third-party calls, only when the matching rule fires:
 
 | Destination | When | What is sent |
 | --- | --- | --- |
-| [trw.lat](https://trw.lat) | `external-service` / lootlabs API fallback (keyless, no credentials) | Current URL (and, for lootlabs, the WebSocket `r:` payload) |
-| [bypass.tools](https://bypass.tools) | Delegation after trw.lat fails or is skipped | Current URL in `?url=` (browser navigation) |
+| [trw.lat](https://trw.lat) | `external-service` / lootlabs API fallback (keyless, no credentials) | Current URL with credential-like query params stripped (and, for lootlabs, the WebSocket `r:` payload) |
+| [bypass.tools](https://bypass.tools) | Delegation after trw.lat fails or is skipped | Current URL (credential-like params stripped) in `?url=` (browser navigation); each link delegates at most once per session |
 | [adbypass.org](https://adbypass.org) | `service-last-resort` after bypass.tools stalls | Current URL in `?bypass=` (browser navigation) |
-| [bypass.city](https://bypass.city) | `bypass-city` fallback | Current URL in `?bypass=` (via `GM_xmlhttpRequest`) |
+| [bypass.city](https://bypass.city) | `bypass-city` fallback | Current URL (credential-like params stripped) in `?bypass=` (via `GM_xmlhttpRequest`) |
 | [api.rekonise.com](https://api.rekonise.com) | `rekonise` rule | Pathname only (`/social-unlocks…/unlock`) |
 | Loot-link action/sync endpoints | `lootlink-local` (site's own ad network) | Bypass bookkeeping expected by that site |
 | [bypass.link](https://bypass.link) | Menu command only (manual) | You paste the URL yourself after the tab opens |

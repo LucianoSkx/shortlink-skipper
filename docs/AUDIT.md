@@ -1,6 +1,6 @@
 # Function-by-function audit — prioritized changes
 
-Scope: `shortlink-skipper.user.js` (~85 functions, **v1.10.5 snapshot**). Order = impact ÷ effort.
+Scope: `shortlink-skipper.user.js` (~185 functions, **v1.14.24 snapshot**). Order = impact ÷ effort.
 The line numbers below are from 1.10.5 and no longer resolve; treat this as a record of
 what was decided and why, not as a current map.
 Branch flow: `main` is protected (PR + Validate). Prefer short PRs into `main`;
