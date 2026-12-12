@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Shortlink Skipper
 // @namespace    https://github.com/LucianoSkx
-// @version      1.14.23
+// @version      1.14.24
 // @description  Automatically skips link shorteners: speeds up countdowns, clicks final buttons, extracts the destination from the URL, blocks popups and anti-adblock warnings.
 // @author       Luciano
 // @license      MIT
@@ -150,6 +150,12 @@
   const SOCIAL_HOST =
     /(^|\.)(twitter\.com|x\.com|facebook\.com|fb\.me|instagram\.com|tiktok\.com|youtube\.com|youtu\.be|discord\.gg|discord\.com|t\.me|telegram\.me|linkedin\.com|reddit\.com|pinterest\.com|bsky\.app)$/;
 
+  // A payload pointing back into the same shortener network is an ad
+  // rotation hop, never the final destination: boost.ink pages embed a
+  // bst.gg campaign URL that redirects back to another boost.ink code,
+  // which ping-ponged forever (observed live) instead of arriving.
+  const SAME_NETWORK_HOST = /(^|\.)(boost\.ink|bst\.gg)$/;
+
   function disabled() {
     const off = GM_getValue('disabled_hosts', {});
     return Boolean(off[location.host]);
@@ -163,6 +169,17 @@
   function excluded() {
     const host = location.host.toLowerCase();
     return EXCLUDE_HOSTS.some((re) => re.test(host));
+  }
+
+  // A page asking for a password is never a shortener page to accelerate:
+  // a false-positive gate there would install timer/network hooks around
+  // a login or checkout form. Bail before boost, capture and rules run.
+  function hasPasswordField(doc = document) {
+    try {
+      return Boolean(doc.querySelector && doc.querySelector('input[type="password"]'));
+    } catch {
+      return false;
+    }
   }
 
   function sleep(ms) {
@@ -328,6 +345,7 @@
     if (EXCLUDE_HOSTS.some((re) => re.test(host))) return { valid: false, confidence: 0, reason: 'excluded service as destination' };
     if (isInfraHost(host)) return { valid: false, confidence: 0, reason: 'infrastructure/tracking domain' };
     if (SOCIAL_HOST.test(host)) return { valid: false, confidence: 0, reason: 'social/review domain' };
+    if (SAME_NETWORK_HOST.test(host)) return { valid: false, confidence: 0, reason: 'same-network shortlink as destination' };
     return { valid: true, confidence: 0.9, reason: 'plausible external destination' };
   }
 
@@ -494,10 +512,25 @@
     return looksLikeShortlink() || knownShortener();
   }
 
+  let _taskwallCache = null;
+  let _taskwallCacheSig = null;
+
   function looksLikeTaskWall(doc = document) {
+    // Serializing outerHTML costs O(whole document) even though only the
+    // first 200k chars are tested; memoize on the same signature the
+    // shortish cache uses (text length + element count).
+    if (doc === document && _taskwallCache !== null) {
+      if (shortishSignature(doc) === _taskwallCacheSig) return _taskwallCache;
+      _taskwallCache = null;
+    }
     const text = doc.body?.innerText || '';
-    if (TASK_WALL_HINTS.test(text)) return true;
-    return TASK_WALL_HINTS.test((doc.documentElement?.outerHTML || '').slice(0, 200000));
+    const result = TASK_WALL_HINTS.test(text) ||
+      TASK_WALL_HINTS.test((doc.documentElement?.outerHTML || '').slice(0, 200000));
+    if (doc === document) {
+      _taskwallCacheSig = shortishSignature(doc);
+      _taskwallCache = result;
+    }
+    return result;
   }
 
   function extractDestFromParams() {
@@ -705,9 +738,76 @@
     return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
   }
 
+  // --- resolver privacy + delegation loop guard -------------------------
+  // URLs handed to third-party resolvers must not carry credentials or
+  // single-use tokens from the query string into their logs.
+  const SENSITIVE_PARAM =
+    /^(token|key|api[_-]?key|auth|access[_-]?token|refresh[_-]?token|password|passwd|pwd|secret|signature|sig|email)$/i;
+
+  function resolverSafeUrl(raw) {
+    try {
+      const u = new URL(raw);
+      for (const k of [...u.searchParams.keys()]) {
+        if (SENSITIVE_PARAM.test(k)) u.searchParams.delete(k);
+      }
+      return u.href;
+    } catch {
+      return String(raw || '');
+    }
+  }
+
+  // Delegation (goto bypass.tools/adbypass) can bounce back to the original
+  // shortener, which would delegate again forever: goto()'s hop history is
+  // kept in sessionStorage, and that storage is per-origin, so the cycle
+  // guard never sees the full loop across origins. This guard persists in
+  // GM storage instead, keyed per cascade stage so the legitimate next hop
+  // (bypass.tools -> adbypass) still happens exactly once.
+  const DELEGATION_GUARD_KEY = 'sl_delegation_guard';
+  const DELEGATION_WINDOW_MS = 10 * 60 * 1000;
+  const delegationMemory = new Map();
+
+  function delegationKey(raw, stage) {
+    try {
+      const u = new URL(raw);
+      return stage + ':' + u.host + u.pathname;
+    } catch {
+      return stage + ':' + String(raw || '');
+    }
+  }
+
+  function alreadyDelegated(raw, stage) {
+    const key = delegationKey(raw, stage);
+    const now = Date.now();
+    const mem = delegationMemory.get(key);
+    if (mem && now - mem < DELEGATION_WINDOW_MS) return true;
+    try {
+      const saved = GM_getValue(DELEGATION_GUARD_KEY, {}) || {};
+      const ts = Number(saved[key] || 0);
+      if (ts && now - ts < DELEGATION_WINDOW_MS) {
+        delegationMemory.set(key, ts);
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  function recordDelegation(raw, stage) {
+    const key = delegationKey(raw, stage);
+    const now = Date.now();
+    delegationMemory.set(key, now);
+    try {
+      const saved = GM_getValue(DELEGATION_GUARD_KEY, {}) || {};
+      saved[key] = now;
+      for (const k of Object.keys(saved)) {
+        if (now - Number(saved[k] || 0) >= DELEGATION_WINDOW_MS) delete saved[k];
+      }
+      GM_setValue(DELEGATION_GUARD_KEY, saved);
+    } catch {}
+  }
+
   async function trwResolver(url) {
     const data = await gmGetJson(
-      'https://trw.lat/api/bypass?origin=shortlink-skipper&url=' + encodeURIComponent(url),
+      'https://trw.lat/api/bypass?origin=shortlink-skipper&url=' + encodeURIComponent(resolverSafeUrl(url)),
       RESOLVER_TIMEOUT_MS,
     );
     if (data?.success && typeof data.result === 'string' && /^https?:\/\//i.test(data.result)) {
@@ -749,8 +849,13 @@
       log(`direct destination from bypass API (${resolved.source})`);
       return goto(resolved.url);
     }
+    if (alreadyDelegated(location.href, 'ext')) {
+      log('already delegated this link -- loop guard, standing by');
+      return false;
+    }
+    recordDelegation(location.href, 'ext');
     log('API unavailable, delegating to bypass.tools');
-    return goto(`https://bypass.tools/bypass?url=${encodeURIComponent(location.href)}`);
+    return goto(`https://bypass.tools/bypass?url=${encodeURIComponent(resolverSafeUrl(location.href))}`);
   }
 
   // ARCH DEBT (not a bug): the external cascade spans delegated pages
@@ -766,12 +871,19 @@
       log('bypass.tools resolved, nothing to do');
       return false;
     }
+    const inner = new URLSearchParams(location.search).get('url') || location.href;
+    if (alreadyDelegated(inner, 'last')) {
+      log('already fell back for this link -- loop guard, standing by');
+      return false;
+    }
+    recordDelegation(inner, 'last');
     log('bypass.tools did not resolve, falling back to adbypass.org');
-    return goto(`https://adbypass.org/bypass?bypass=${encodeURIComponent(location.href)}`);
+    const safeInner = `https://bypass.tools/bypass?url=${encodeURIComponent(resolverSafeUrl(inner))}`;
+    return goto(`https://adbypass.org/bypass?bypass=${encodeURIComponent(safeInner)}`);
   }
 
   async function handleBypassCity() {
-    const html = await gmGetText(`https://bypass.city/bypass?bypass=${encodeURIComponent(location.href)}`);
+    const html = await gmGetText(`https://bypass.city/bypass?bypass=${encodeURIComponent(resolverSafeUrl(location.href))}`);
     if (!html) return false;
     const links = [...html.matchAll(/href="(https?:\/\/[^"]+)"/gi)].map((m) => m[1]);
     const dest = links.find((u) => isExternalDestination(u, (host) => /bypass\.city$/.test(host)));
@@ -1248,7 +1360,7 @@
         'https://trw.lat/api/clientSides/lootlabs?payl=' +
           encodeURIComponent(payload) +
           '&pal=' +
-          encodeURIComponent(location.href),
+          encodeURIComponent(resolverSafeUrl(location.href)),
       );
       if (data && typeof data.pyl === 'string' && isPlausibleUrl(data.pyl)) {
         lootlabsResolved = true;
@@ -3055,6 +3167,11 @@
 
       if (excluded() || disabled()) return;
 
+      if (hasPasswordField()) {
+        log('password field present -- leaving the page untouched');
+        return;
+      }
+
       const shortish = looksLikeShortlink();
       // Delegation landing pages carry their own rules (service-last-resort on
       // bypass.tools) that must run even though the page itself is not a
@@ -3140,6 +3257,8 @@
       isPlausibleUrl,
       readGlobal,
       validateDestination,
+      resolverSafeUrl,
+      hasPasswordField,
       decodeMaybe,
       extractDestFromParams,
       sameAsCurrent,

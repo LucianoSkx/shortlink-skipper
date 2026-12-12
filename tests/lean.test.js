@@ -29,6 +29,17 @@ test('normal page: main() does not interfere (no heavy hooks)', async () => {
   assert.strictEqual(h.navs.length, 0, 'should not navigate on a normal page');
 });
 
+test('page with a password field: main() leaves it untouched', async () => {
+  const h = load({
+    href: 'https://short.site.example/login',
+    verbose: true,
+    querySelector: (sel) => (sel.includes('password') ? {} : null),
+  });
+  await h.api.main();
+  assert.strictEqual(h.navs.length, 0, 'no navigation from a password page');
+  assert.ok(h.logs.some((l) => l.includes('password field')), 'bail is logged');
+});
+
 test('normal page: setc-form does not trigger a 4s wait', async () => {
   const h = load();
   const origSetTimeout = h.sandbox.setTimeout;

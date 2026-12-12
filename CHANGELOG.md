@@ -1,3 +1,12 @@
+## 1.14.24 — 2026-12-12
+
+### Fixed
+- **External delegation loop:** when bypass.tools/adbypass bounced back to the original shortener, `handleExternalService()` delegated again forever (the `goto()` hop history lives in per-origin `sessionStorage`, so the cycle guard never saw the full cross-origin loop). Delegations are now recorded in GM storage per cascade stage (10 min window); a bounce-back stands by instead of re-delegating. The legitimate `bypass.tools -> adbypass.org` hop still happens exactly once.
+- **boost.ink ad rotation:** embedded payloads pointing back to `boost.ink`/`bst.gg` (campaign codes of the same network) are now rejected by `validateDestination()` as `same-network shortlink as destination` instead of ping-ponging between two campaign codes until the tab errored.
+- **Resolver privacy:** URLs sent to trw.lat, bypass.tools, adbypass.org, bypass.city and the lootlabs API now have credential-like query params (`token`, `api_key`, `auth`, `password`, `email`, ...) stripped by `resolverSafeUrl()` before they leave the browser.
+- **Password pages:** `main()` now leaves any page with a password field completely untouched (no boost, capture or rules), so a false-positive gate can never install hooks around a login/checkout form.
+- **Task-wall check cost:** `looksLikeTaskWall()` memoizes its result on the same signature as the shortish cache instead of serializing `outerHTML` on every call.
+
 ## 1.14.23 — 2026-12-01
 
 ### Fixed
